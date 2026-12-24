@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wave Booth</title>
+<meta name="claude:search" content="A camera video booth where waving your hand floods the screen with words: love me in many languages, big red lettering, neon script, chat bubbles or your own lines. Add a song and record a video.">
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@1,500;1,700&family=Great+Vibes&family=Inter:wght@500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#160a10;color:#fbeef2;font-family:Inter,system-ui,sans-serif;padding:16px;text-align:center}
+h1{font:italic 700 40px 'Bodoni Moda',serif;margin:0 0 4px;color:#ff6d8d}
+p{margin:0 0 12px;font-size:14px}
+.screen{position:relative;max-width:880px;margin:auto;background:#000;border-radius:16px;overflow:hidden;min-height:240px}
+canvas{display:block;max-width:100%;max-height:70vh;margin:auto}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;padding:20px}
+.row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:12px auto;max-width:880px}
+button,label.btn{font:500 14px Inter,sans-serif;border:1.5px solid #ff6d8d;background:none;color:#fbeef2;border-radius:30px;padding:10px 16px;cursor:pointer}
+button.main,button[aria-pressed=true]{background:#ff6d8d;color:#210711}
+button:disabled{opacity:.4}
+textarea{width:min(100%,520px);min-height:90px;background:#27131c;color:#fbeef2;border:1px solid #6b3346;border-radius:12px;padding:10px;font:14px Inter,sans-serif}
+</style>
+</head>
+<body>
+<h1>Wave Booth</h1>
+<p>Sweep your hand to the side of the frame to change the words. Tapping the video or pressing space works too.</p>
+<div class="screen">
+  <canvas id="view" width="960" height="720"></canvas>
+  <div id="msg"><span id="why"></span><button class="main" id="start">Turn on camera</button></div>
+</div>
+<div class="row" id="styles"></div>
+<div class="row">
+  <button class="main" id="rec" disabled>Record</button>
+  <label class="btn"><span id="songName">Add a song</span><input type="file" id="song" accept="audio/*" hidden></label>
+  <button id="save" hidden>Save video</button>
+</div>
+<p>Paste your lyrics here, one line per wave. Lines with “love me” take turns: big red, then chat bubbles. Then tap “My lines”:</p>
+<textarea id="lines">this one's for you
+stay a little longer
+you + me
+main character night</textarea>
+<audio id="audio" loop style="max-width:100%;margin-top:10px"></audio>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js" crossorigin="anonymous"></script>
+<script>
+const $=i=>document.getElementById(i),view=$('view'),ctx=view.getContext('2d');
+const SETS={
+ "Many languages":["love me","ámame","aime-moi","liebe mich","amami","mujhe pyaar karo","నన్ను ప్రేమించు","爱我","사랑해 줘","愛して","люби меня","hou van me","beni sev","kocham cię"],
+ "Big red":["love me"],
+ "Neon":["love me","stay","open late","call me","forever","love me"],
+ "Chat bubbles":["u up?","miss u","love me?","text me back","where r u","come over","thinking of u","ur cute","call me","gn ❤"],
+ "My lines":null};
+const names=Object.keys(SETS);let idx=-1,items=[],born=0,video=null,rec=null,blob=null,prev=null,last=0,dest=null,ac=null;
+names.forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>{locked=n==="My lines";line=0;hits=0;burst(i,1)};$('styles').append(b)});
+let locked=false,line=0,style='',hits=0;
+try{const t=localStorage.getItem('lines');if(t)$('lines').value=t}catch(e){}
+$('lines').oninput=()=>{line=0;try{localStorage.setItem('lines',$('lines').value)}catch(e){}};
+const next=()=>locked?idx:(idx+1)%names.length;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function burst(i,dir){
+ idx=i;born=performance.now();[...$('styles').children].forEach((b,k)=>b.setAttribute('aria-pressed',k===i));
+ let n=names[i];const W=view.width,H=view.height,u=Math.min(W,H);
+ let words=SETS[n];
+ if(!words){const all=$('lines').value.split('\n').map(s=>s.trim()).filter(Boolean);words=all.length?[all[line++%all.length]]:[];
+  if(words.length&&/love\s+me/i.test(words[0])){n=hits++%2?"Chat bubbles":"Big red";words=["love me"]}}
+ style=n;
+ if(!words.length){items=[];return}
+ const count=n==="Big red"?1:n==="Neon"?6:n==="Chat bubbles"?22:n==="My lines"?16:26;
+ items=Array.from({length:count},(_,k)=>({t:words[k%words.length],x:rnd(.05,.95)*W,y:(k+.5)/count*H*.92+H*.04,
+  s:u*(n==="Neon"?rnd(.07,.11):n==="Chat bubbles"?rnd(.028,.042):rnd(.035,.085)),v:dir*rnd(.02,.09)*W,d:rnd(0,450),
+  blue:Math.random()<.5,red:Math.random()<.2}));
+}
+function drawWords(now){
+ if(idx<0)return;const n=style,W=view.width,H=view.height,age=now-born;
+ if(age>4000)return;
+ for(const p of items){
+  const a=age-(n==="Big red"?0:p.d);if(a<0)continue;
+  const fade=Math.min(1,a/200)*Math.min(1,(4000-age)/500),slide=(1-Math.pow(1-Math.min(1,a/500),3));
+  const x=p.x+p.v*(a/1000)-(1-slide)*Math.sign(p.v)*W*.3;
+  ctx.save();ctx.globalAlpha=Math.max(0,fade);ctx.textAlign='center';ctx.textBaseline='middle';
+  if(n==="Big red"){
+   ctx.font=`italic 700 ${W*.3}px 'Bodoni Moda',serif`;ctx.fillStyle='#b4002d';
+   ctx.fillText(p.t,W/2+(1-slide)*Math.sign(p.v)*W,H*.5,W*.96);
+  }else if(n==="Chat bubbles"){
+   ctx.font=`500 ${p.s}px Inter,sans-serif`;const w=ctx.measureText(p.t).width+p.s*1.4,h=p.s*1.9;
+   ctx.fillStyle=p.blue?'#1683ff':'#eee';ctx.beginPath();
+   ctx.roundRect?ctx.roundRect(x-w/2,p.y-h/2,w,h,h/2):ctx.rect(x-w/2,p.y-h/2,w,h);ctx.fill();
+   ctx.fillStyle=p.blue?'#fff':'#111';ctx.fillText(p.t,x,p.y);
+  }else if(n==="Neon"){
+   ctx.font=`${p.s*1.3}px 'Great Vibes',cursive`;ctx.shadowColor='#ff5fa2';ctx.shadowBlur=24;ctx.fillStyle='#fff';
+   ctx.fillText(p.t,x,p.y);ctx.fillText(p.t,x,p.y);
+  }else{
+   ctx.font=`italic 500 ${p.s}px 'Bodoni Moda',serif`;ctx.fillStyle=p.red?'#a80030':'#3b1a22';
+   ctx.shadowColor='rgba(255,255,255,.7)';ctx.shadowBlur=8;ctx.fillText(p.t,x,p.y);
+  }
+  ctx.restore();
+ }
+}
+// hand sweep = lots of movement near the left or right edge
+const mini=document.createElement('canvas');mini.width=64;mini.height=48;const m=mini.getContext('2d',{willReadFrequently:true});
+function detect(now){
+ m.save();m.translate(64,0);m.scale(-1,1);m.drawImage(video,0,0,64,48);m.restore();
+ const d=m.getImageData(0,0,64,48).data,g=new Float32Array(3072);let L=0,R=0;
+ for(let i=0;i<3072;i++){g[i]=(d[i*4]+d[i*4+1]*2+d[i*4+2])/4;
+  if(prev&&Math.abs(g[i]-prev[i])>28){const x=i%64;if(x<16)L++;else if(x>=48)R++}}
+ prev=g;
+ if(now-last>1400&&Math.max(L,R)>110){last=now;burst(next(),L>R?1:-1)}
+}
+// cut the person out so the big red word can sit behind them
+const person=document.createElement('canvas'),pc=person.getContext('2d'),back=document.createElement('canvas'),bc=back.getContext('2d');
+let seg=null,busy=false,ready=false,warm=false;
+function mirrored(c,img){c.save();c.translate(view.width,0);c.scale(-1,1);c.drawImage(img,0,0,view.width,view.height);c.restore()}
+function loadSeg(){
+ if(!window.SelfieSegmentation)return;
+ seg=new SelfieSegmentation({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/'+f});
+ seg.setOptions({modelSelection:1});
+ seg.onResults(r=>{
+  for(const c of[person,back])if(c.width!==view.width||c.height!==view.height){c.width=view.width;c.height=view.height}
+  bc.clearRect(0,0,back.width,back.height);mirrored(bc,r.image);
+  pc.globalCompositeOperation='source-over';pc.clearRect(0,0,person.width,person.height);mirrored(pc,r.segmentationMask);
+  pc.globalCompositeOperation='source-in';mirrored(pc,r.image);ready=true;
+ });
+}
+function segment(){
+ if(!seg||busy)return;busy=true;
+ seg.send({image:video}).catch(()=>{seg=null;ready=false}).finally(()=>busy=false);
+}
+function frame(now){
+ if(video&&video.videoWidth){
+  const k=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight)),W=Math.round(video.videoWidth*k),H=Math.round(video.videoHeight*k);
+  if(!rec&&(view.width!==W||view.height!==H)){view.width=W;view.height=H}
+  ctx.save();ctx.translate(view.width,0);ctx.scale(-1,1);ctx.drawImage(video,0,0,view.width,view.height);ctx.restore();
+  detect(now);
+  const behind=style==="Big red"&&now-born<4000;
+  if(!behind)ready=false;
+  if(behind||!warm){warm=true;segment()}
+  if(behind&&ready){ctx.drawImage(back,0,0);drawWords(now);ctx.drawImage(person,0,0)}else drawWords(now);
+ }
+ requestAnimationFrame(frame);
+}
+async function startCam(){
+ try{
+  const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}}});
+  video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=s;await video.play();
+  loadSeg();$('msg').style.display='none';$('rec').disabled=!window.MediaRecorder||!view.captureStream;
+ }catch(e){$('why').textContent="Camera isn't available here. Open this page in Chrome or Safari and allow the camera."}
+}
+$('start').onclick=startCam;
+view.onclick=()=>burst(next(),Math.random()<.5?-1:1);
+addEventListener('keydown',e=>{if(e.code==='Space'&&!/TEXTAREA|BUTTON/.test(e.target.tagName)){e.preventDefault();view.onclick()}});
+// the song stays in this browser only, so it is added once and plays on later visits
+function songStore(mode,fn){try{const o=indexedDB.open('wave-booth',1);o.onupgradeneeded=()=>o.result.createObjectStore('s');
+ o.onsuccess=()=>fn(o.result.transaction('s',mode).objectStore('s'))}catch(e){}}
+function useSong(f){
+ const a=$('audio');a.src=URL.createObjectURL(f);a.controls=true;$('songName').textContent=(f.name||'Your song').slice(0,24);
+ a.play().catch(()=>{ // browsers may wait for a first tap before playing sound
+  const go=()=>{removeEventListener('pointerup',go);removeEventListener('keydown',go);if(a.paused)a.play().catch(()=>{})};
+  addEventListener('pointerup',go);addEventListener('keydown',go);
+ });
+}
+$('song').onchange=e=>{const f=e.target.files[0];if(f){useSong(f);songStore('readwrite',s=>s.put(f,'song'))}};
+songStore('readonly',s=>{const r=s.get('song');r.onsuccess=()=>{if(r.result&&!$('audio').src)useSong(r.result)}});
+$('rec').onclick=()=>{
+ if(rec){rec.stop();return}
+ const stream=view.captureStream(30),a=$('audio');
+ if(a.src){
+  if(!ac){ac=new AudioContext();const src=ac.createMediaElementSource(a);dest=ac.createMediaStreamDestination();src.connect(ac.destination);src.connect(dest)}
+  ac.resume();stream.addTrack(dest.stream.getAudioTracks()[0].clone());a.currentTime=0;a.play();
+ }
+ const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t)),chunks=[];
+ rec=new MediaRecorder(stream,type?{mimeType:type}:{});
+ rec.ondataavailable=e=>chunks.push(e.data);
+ rec.onstop=()=>{blob=new Blob(chunks,{type:rec.mimeType});rec=null;a.pause();stream.getTracks().forEach(t=>t.stop());$('rec').textContent='Record';$('save').hidden=false};
+ rec.start();$('rec').textContent='Stop recording';$('save').hidden=true;
+};
+$('save').onclick=async()=>{
+ const name='wave-booth.'+(blob.type.includes('mp4')?'mp4':'webm');
+ try{
+  if(window.claude?.use){const d=await window.claude.use('downloads');if(d){await d.save({filename:name,data:blob});return}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
+ }catch(e){}
+};
+requestAnimationFrame(frame);
+if(!window.claude)startCam();
+</script>
+</body>
+</html>
